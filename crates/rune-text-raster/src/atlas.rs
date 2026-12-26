@@ -16,6 +16,8 @@ mod evict_gen_tests;
 #[cfg(test)]
 mod fill_index_fast_tests;
 #[cfg(test)]
+mod size_overflow_tests;
+#[cfg(test)]
 mod steady_pages_tests;
 #[doc(hidden)]
 pub mod trim;
@@ -588,7 +590,11 @@ impl Atlas {
         }
     }
 
+    /// Places a `w × h` mask. `None` when it cannot fit a page or `src` holds fewer than `w * h` texels.
     #[doc(hidden)] pub fn put(&mut self, w: u32, h: u32, src: &[u8], left: i32, top: i32) -> Option<AtlasGlyph> {
+        if !holds_texels(src, w, h) {
+            return None;
+        }
         let (page, ax, ay) = self.alloc(w, h)?;
         let gpu = self.backing == AtlasBacking::Gpu;
         let (data, dirty, dirty_rect, sparse) = if page == 0 {
@@ -634,8 +640,12 @@ impl Atlas {
 
     /// Allocates a `(px + 2) × (px + 2)` icon slot with a 1-texel transparent apron around `cov`
     /// (`px × px`), returning its placement and page eviction generation for later in-place reuse.
+    /// `None` when the slot cannot fit a page or `cov` holds fewer than `px * px` texels.
     #[doc(hidden)] pub fn put_bordered(&mut self, px: u32, cov: &[u8]) -> Option<(AtlasGlyph, u64)> {
-        let side = px + 2;
+        if !holds_texels(cov, px, px) {
+            return None;
+        }
+        let side = px.checked_add(2)?;
         let (page, ax, ay) = self.alloc(side, side)?;
         let epoch = self.page_gen(page as u16);
         let slot = AtlasGlyph::new(page, ax, ay, side, side, 0, 0, false);
@@ -657,8 +667,13 @@ impl Atlas {
 
     /// Rewrites an existing `(px + 2) × (px + 2)` bordered icon slot in place if its page has not
     /// been evicted since allocation. Marks only the slot's row band dirty on the glyph atlas.
+    /// `false`, with the slot untouched, when `px` does not match it or `cov` is too short.
     #[doc(hidden)] pub fn write_bordered(&mut self, slot: AtlasGlyph, page_gen: u64, px: u32, cov: &[u8]) -> bool {
-        if u32::from(slot.w) != px + 2 || u32::from(slot.h) != px + 2 || self.page_gen(u16::from(slot.page)) != page_gen
+        let side = px.checked_add(2);
+        if side != Some(u32::from(slot.w))
+            || side != Some(u32::from(slot.h))
+            || !holds_texels(cov, px, px)
+            || self.page_gen(u16::from(slot.page)) != page_gen
         {
             return false;
         }
@@ -670,6 +685,11 @@ impl Atlas {
     #[doc(hidden)] pub fn write_bordered_pixels(&mut self, slot: AtlasGlyph, px: u32, cov: &[u8]) {
         self.write_bordered_pixels_inner(slot, px, cov);
     }
+}
+
+/// Whether `src` covers `w × h` texels. Widened so that no size can wrap past the check.
+fn holds_texels(src: &[u8], w: u32, h: u32) -> bool {
+    src.len() as u64 >= u64::from(w) * u64::from(h)
 }
 
 impl crate::raster::RasterState {

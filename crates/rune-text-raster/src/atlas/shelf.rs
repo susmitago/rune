@@ -443,7 +443,8 @@ impl Atlas {
     }
 
     #[doc(hidden)] pub fn place(&mut self, w: u32, h: u32) -> Option<(usize, u32, u32)> {
-        if w == 0 || h == 0 || w + 2 > ATLAS_SIZE || h + 2 > ATLAS_SIZE {
+        // Subtract from the constant: `w + 2` wraps in release builds and would let a huge size in.
+        if w == 0 || h == 0 || w > ATLAS_SIZE - 2 || h > ATLAS_SIZE - 2 {
             return None;
         }
         let total = self.page_count();
